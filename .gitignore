@@ -1,0 +1,8 @@
+config.txt
+*.json
+*.tmp
+__pycache__/
+venv/
+.venv/
+img/*
+!img/.gitkeep
