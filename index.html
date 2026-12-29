@@ -1,0 +1,57 @@
+<!doctype html><html lang="uz"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hadaya Food</title><script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"><script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+#map{height:260px;margin:6px 14px;border-radius:12px}
+:root{--g:#c8461e}body{margin:0;font-family:system-ui;background:#fff;color:#181818;padding-bottom:80px}
+header{padding:14px;font-weight:700;font-size:20px;color:var(--g)}
+#cats{display:flex;gap:8px;overflow:auto;padding:0 14px 8px;position:sticky;top:0;background:#fff}
+button{font:inherit;border:0;border-radius:12px;padding:9px 14px;background:#f1f1f1;color:#181818}
+.p{background:var(--g);color:#fff}h3{margin:16px 14px 8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:0 14px}
+.pic{aspect-ratio:1;background:#f6f4f1 center/cover;border-radius:16px;display:grid;place-items:center;font-size:56px;position:relative}
+.pic button{position:absolute;top:6px;right:6px;background:#fff}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid #eee}
+nav button{flex:1;background:none;font-size:12px}nav .on{color:var(--g);font-weight:700}
+select,textarea{width:calc(100% - 28px);margin:6px 14px;padding:12px;font:inherit;border:1px solid #ddd;border-radius:12px}
+</style></head><body><header>Hadaya Food <button style="float:right" onclick="lang=lang?0:1;save('lang',lang);draw()">UZ / RU</button></header><main></main><nav></nav>
+<script>
+const tg=Telegram.WebApp;tg.ready();tg.expand();
+const load=(k,d)=>{try{return JSON.parse(localStorage[k])}catch{return d}},save=(k,v)=>{try{localStorage[k]=JSON.stringify(v)}catch{}};
+let menu={},all=[],br=[],radius=7,phone='',tab=0,type='delivery',loc=null,cart=load('cart',{}),fav=load('fav',[]),hist=load('hist',[]),lang=load('lang',0);
+const main=document.querySelector('main'),nav=document.querySelector('nav');
+const T=(u,r)=>lang?r:u,esc=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const sum=n=>n.toLocaleString('ru')+T(" so'm",' сум'),total=()=>all.reduce((s,p)=>s+p.price*(cart[p.id]||0),0);
+function add(id,n){cart[id]=Math.max(0,Math.min(50,(cart[id]||0)+n));if(!cart[id])delete cart[id];save('cart',cart);draw()}
+function like(id){fav=fav.includes(id)?fav.filter(x=>x!==id):[...fav,id];save('fav',fav);draw()}
+const card=p=>`<div><div class="pic" style="background-image:url('${p.img}')"><button onclick="like(${p.id})">${fav.includes(p.id)?'❤️':'🤍'}</button></div><b>${sum(p.price)}</b><div>${esc(p.name)}</div><button class="${cart[p.id]?'p':''}" onclick="add(${p.id},1)">+ ${cart[p.id]||''}</button></div>`;
+const km=(a,b,c,d)=>6371*Math.hypot((d-b)*Math.PI/180*Math.cos((a+c)*Math.PI/360),(c-a)*Math.PI/180);
+const inZone=()=>loc&&br.some(b=>km(loc[0],loc[1],b.lat,b.lon)<=radius);
+const cartView=()=>!total()?`<h3>${T("Savat bo'sh",'Корзина пуста')}</h3>`:all.filter(p=>cart[p.id]).map(p=>`<div class="row"><span>${esc(p.name)}<br><b>${sum(p.price*cart[p.id])}</b></span><span><button onclick="add(${p.id},-1)">−</button> ${cart[p.id]} <button onclick="add(${p.id},1)">+</button></span></div>`).join('')+
+`<div class="row"><button class="${type=='delivery'?'p':''}" onclick="type='delivery';draw()">${T('Yetkazib berish','Доставка')}</button><button class="${type=='pickup'?'p':''}" onclick="type='pickup';draw()">${T('Olib ketish','Самовывоз')}</button></div>`+
+(type=='delivery'?`<div class="row">${T('Xaritada manzilingizni bosing','Нажмите на карте свой адрес')}<button onclick="locate()">📍</button></div><div id="map"></div>`:`<select id="branch">${br.map(b=>`<option>${esc(b.name)}</option>`).join('')}</select>`)+
+`<select id="pay"><option value="Naqd">${T('Naqd','Наличные')}</option><option value="Karta">${T('Karta (Click/Payme)','Карта (Click/Payme)')}</option></select><textarea id="note" maxlength="200" placeholder="${T('Izoh: podyezd, qavat','Комментарий: подъезд, этаж')}"></textarea><div class="row"><b>${sum(total())}</b><button class="p" onclick="order()">${T('Buyurtma berish','Заказать')}</button></div>`;
+let map,mark;
+function pin(ll){loc=ll;mark?.remove();mark=L.circleMarker(ll,{radius:10,color:'#c8461e',fillOpacity:.8}).addTo(map);if(!inZone())tg.showAlert(T('Bu manzilga yetkazib bermaymiz','Сюда доставка не работает'))}
+function locate(){navigator.geolocation?.getCurrentPosition(p=>{const ll=[p.coords.latitude,p.coords.longitude];map.setView(ll,16);pin(ll)},()=>tg.showAlert(T('Xaritadan tanlang','Выберите на карте')))}
+function showMap(){if(map){map.remove();map=mark=null}if(!document.getElementById('map'))return;
+ const c=loc||(br[0]?[br[0].lat,br[0].lon]:[39.775,64.42]);map=L.map('map').setView(c,13);
+ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
+ br.forEach(b=>L.circle([b.lat,b.lon],{radius:radius*1000,weight:1,fillOpacity:.07,interactive:false}).addTo(map));
+ if(loc)mark=L.circleMarker(loc,{radius:10,color:'#c8461e',fillOpacity:.8}).addTo(map);map.on('click',e=>pin([e.latlng.lat,e.latlng.lng]))}
+function draw(){const views=[
+()=>`<div id="cats">${Object.keys(menu).map((c,i)=>`<button onclick="document.getElementById('c${i}').scrollIntoView()">${esc(c)}</button>`).join('')}</div>`+(Object.entries(menu).map(([c,l],i)=>`<h3 id="c${i}" style="scroll-margin-top:50px">${esc(c)}</h3><div class="grid">${l.map(card).join('')}</div>`).join('')||`<h3>${T('Menyu tez orada','Меню скоро')}</h3>`),
+cartView,
+()=>`<h3>${T('Buyurtmalarim','Мои заказы')}</h3>`+hist.map(h=>`<div class="row"><span>${h.d}</span><b>${sum(h.s)}</b></div>`).join(''),
+()=>`<h3>${T('Sevimlilar','Избранное')}</h3><div class="grid">${all.filter(p=>fav.includes(p.id)).map(card).join('')}</div><h3>${T('Filiallar','Филиалы')}</h3>${br.map(b=>`<div class="row">📍 ${esc(b.name)}</div>`).join('')}<div class="row">📞 ${esc(phone)}</div>`];
+ const keep=[document.getElementById('note')?.value,document.getElementById('pay')?.value];
+ main.innerHTML=views[tab]();if(tab==1){if(keep[0])note.value=keep[0];if(keep[1]&&document.getElementById('pay'))pay.value=keep[1]}showMap();
+ nav.innerHTML=['🏠 '+T('Menyu','Меню'),'🛒 '+T('Savat','Корзина'),'📋 '+T('Buyurtmalar','Заказы'),'👤 '+T('Profil','Профиль')].map((t,i)=>`<button class="${i==tab?'on':''}" onclick="tab=${i};draw();scrollTo(0,0)">${t}</button>`).join('')}
+function order(){if(type=='delivery'&&!inZone())return tg.showAlert(T('Xaritada yetkazish hududidan manzil tanlang','Выберите адрес в зоне доставки'));
+ if(type=='pickup'&&!br.length)return;
+ const items=Object.fromEntries(all.filter(p=>cart[p.id]).map(p=>[p.id,cart[p.id]]));
+ const data=JSON.stringify({items,type,loc,branch:document.getElementById('branch')?.value,pay:pay.value,note:note.value});
+ hist.unshift({d:new Date().toLocaleString('ru'),s:total()});save('hist',hist.slice(0,20));cart={};save('cart',cart);tg.sendData(data)}
+fetch('menu').then(r=>r.json()).then(d=>{all=d.products;br=d.branches;radius=d.radius;phone=d.phone;all.forEach(p=>(menu[p.cat]??=[]).push(p));draw()}).catch(()=>main.textContent='Menyu yuklanmadi');
+</script></body></html>
