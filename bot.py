@@ -14,6 +14,33 @@ GROUP = CFG.get("GROUP_ID", "").strip()
 RADIUS = float(CFG.get("RADIUS_KM") or 7)
 dp, orders, URL = Dispatcher(), {}, ""
 PAY = CFG.get("PAY_TOKEN", "").strip()
+SUPABASE_URL = CFG.get("SUPABASE_URL", "").strip().rstrip("/")
+SUPABASE_KEY = CFG.get("SUPABASE_SERVICE_ROLE_KEY", "").strip()
+
+async def sb_request(method, table, payload=None, query=""):
+    if not (SUPABASE_URL and SUPABASE_KEY): return None
+    headers = {"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}", "Content-Type": "application/json", "Prefer": "return=minimal"}
+    async with __import__("aiohttp").ClientSession() as s:
+        async with s.request(method, f"{SUPABASE_URL}/rest/v1/{table}{query}", headers=headers, json=payload, timeout=15) as r:
+            body = await r.text()
+            if r.status >= 300: raise RuntimeError(f"Supabase {r.status}: {body[:300]}")
+            return json.loads(body) if body else True
+
+async def save_phone_order(user_id, order):
+    try:
+        await sb_request("POST", "hadaya_pending_orders", {"payload_id": str(user_id), "user_id": user_id, "order_data": order}, "?on_conflict=payload_id")
+    except Exception as e: print("Supabase pending save error:", e)
+
+async def load_phone_order(user_id):
+    try:
+        rows = await sb_request("GET", "hadaya_pending_orders", query=f"?payload_id=eq.{user_id}&select=order_data")
+        return rows[0]["order_data"] if rows else None
+    except Exception as e:
+        print("Supabase pending load error:", e); return None
+
+async def delete_phone_order(user_id):
+    try: await sb_request("DELETE", "hadaya_pending_orders", query=f"?payload_id=eq.{user_id}")
+    except Exception as e: print("Supabase pending delete error:", e)
 private = F.chat.type == "private"
 admin = F.from_user.id.in_(ADMINS)
 
@@ -116,7 +143,9 @@ async def got(m: Message):
     total = sum(p["price"] * n for p, n in items)
     text = "\n".join(f"• {p['name']} × {n}" for p, n in items)
     text += f"\nJami: {total:,} so'm\nTo'lov: {str(d.get('pay'))[:30]}\n{'Yetkazib berish' if loc else 'Olib ketish: ' + str(d.get('branch'))[:120]}\nIzoh: {str(d.get('note'))[:200]}"
-    orders[m.from_user.id] = (text, loc, total, str(d.get("pay")) == "Karta")
+    order_data = {"text": text, "loc": loc, "total": total, "card": str(d.get("pay")) == "Karta"}
+    orders[m.from_user.id] = (text, loc, total, order_data["card"])
+    await save_phone_order(m.from_user.id, order_data)
     await m.answer(text + "\n\nTasdiqlash uchun raqamingizni yuboring:",
                    reply_markup=kb(B(text="📞 Raqamni yuborish", request_contact=True)))
 
@@ -139,9 +168,16 @@ async def notify(bot, head, o):
 
 @dp.message(F.contact, private)
 async def phone(m: Message, bot: Bot):
-    if m.contact.user_id != m.from_user.id or m.from_user.id not in orders:
+    if m.contact.user_id != m.from_user.id:
         return await m.answer("Avval buyurtma bering.", reply_markup=home())
-    text, loc, total, card = orders.pop(m.from_user.id)
+    saved = orders.pop(m.from_user.id, None)
+    if not saved:
+        saved = await load_phone_order(m.from_user.id)
+        if saved: saved = (saved["text"], saved.get("loc"), saved["total"], saved["card"])
+    if not saved:
+        return await m.answer("Avval buyurtma bering.", reply_markup=home())
+    text, loc, total, card = saved
+    await delete_phone_order(m.from_user.id)
     o = {"name": m.from_user.full_name, "phone": m.contact.phone_number, "text": text, "loc": loc, "total": total, "user": m.from_user.id}
     if card and PAY:
         key, p = str(time.time_ns()), pending()
